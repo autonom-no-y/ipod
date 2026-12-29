@@ -41,6 +41,10 @@ Open the shown URL on your phone. For PWA install and service-worker testing, us
 
 The app tries direct audio sources first, then the visible YouTube embed. Direct audio URLs are cached by the service worker. YouTube embeds cannot be cached or made offline.
 
+The panel also loads the catalog from the `autonom-no-y/ipod-json` repository.
+Choose a repository cartridge and tap **Load repository cartridge**. The catalog
+and cartridge files are fetched from raw GitHub URLs.
+
 ## Generate a discography
 
 ```powershell

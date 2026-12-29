@@ -4,6 +4,21 @@ import { lookupArtwork } from "./artwork";
 import { cacheCurrentAlbum, clearAudioCache, isCached } from "./cache";
 import type { Album, Cartridge, Track } from "./types";
 
+const REPOSITORY_CATALOG_URL =
+  "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
+const REPOSITORY_RAW_BASE =
+  "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/";
+
+interface RepositoryCatalogEntry {
+  title: string;
+  artist?: string;
+  file: string;
+}
+
+interface RepositoryCatalog {
+  cartridges: RepositoryCatalogEntry[];
+}
+
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let cartridge: Cartridge = demoCartridge;
 let albumIndex = 0;
@@ -40,6 +55,8 @@ app.innerHTML = `
       <label>Load JSON cartridge <input id="file" type="file" accept=".json,application/json" /></label>
       <label>Or paste JSON <textarea id="json" rows="8" placeholder='{"albums":[...]}'></textarea></label>
       <button id="loadJson">Load pasted JSON</button>
+      <label>Repository cartridge <select id="repositorySelect"><option value="">Loading catalog...</option></select></label>
+      <button id="loadRepository">Load repository cartridge</button>
       <label>Album <select id="albumSelect"></select></label>
       <label>Track <select id="trackSelect"></select></label>
       <div class="actions">
@@ -60,6 +77,7 @@ const artistLabel = document.querySelector<HTMLElement>("#artistLabel")!;
 const artwork = document.querySelector<HTMLElement>("#artwork")!;
 const youtube = document.querySelector<HTMLDivElement>("#youtube")!;
 const network = document.querySelector<HTMLElement>("#network")!;
+const repositorySelect = document.querySelector<HTMLSelectElement>("#repositorySelect")!;
 
 function currentAlbum(): Album {
   return cartridge.albums[albumIndex];
@@ -71,6 +89,26 @@ function currentTrack(): Track {
 
 function setMessage(text: string): void {
   message.textContent = text;
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Could not fetch ${url}: HTTP ${response.status}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+function repositoryFileUrl(file: string): string {
+  if (
+    !file ||
+    file.startsWith("/") ||
+    file.includes("\\") ||
+    file.split("/").includes("..")
+  ) {
+    throw new Error("Catalog contains an invalid cartridge file path.");
+  }
+  return `${REPOSITORY_RAW_BASE}${file}`;
 }
 
 function populate(): void {
@@ -121,6 +159,44 @@ function loadCartridge(value: Cartridge): void {
   albumIndex = 0;
   trackIndex = 0;
   populate();
+}
+
+async function loadRepositoryCatalog(): Promise<void> {
+  try {
+    const catalog = await fetchJson<RepositoryCatalog>(REPOSITORY_CATALOG_URL);
+    if (!Array.isArray(catalog.cartridges)) {
+      throw new Error("Repository catalog needs a cartridges array.");
+    }
+    repositorySelect.innerHTML = catalog.cartridges
+      .map((entry, index) =>
+        `<option value="${index}">${entry.title}${entry.artist ? ` — ${entry.artist}` : ""}</option>`
+      )
+      .join("");
+    if (catalog.cartridges.length === 0) {
+      repositorySelect.innerHTML = '<option value="">No repository cartridges</option>';
+    }
+    repositorySelect.dataset.catalog = JSON.stringify(catalog.cartridges);
+  } catch (error) {
+    repositorySelect.innerHTML = '<option value="">Catalog unavailable</option>';
+    setMessage(error instanceof Error ? error.message : "Could not load repository catalog.");
+  }
+}
+
+async function loadSelectedRepositoryCartridge(): Promise<void> {
+  const entries = JSON.parse(repositorySelect.dataset.catalog ?? "[]") as RepositoryCatalogEntry[];
+  const entry = entries[Number(repositorySelect.value)];
+  if (!entry) {
+    setMessage("Choose a repository cartridge.");
+    return;
+  }
+  setMessage(`Loading ${entry.title}...`);
+  try {
+    const cartridge = await fetchJson<Cartridge>(repositoryFileUrl(entry.file));
+    loadCartridge(cartridge);
+    setMessage(`Loaded ${entry.title}.`);
+  } catch (error) {
+    setMessage(error instanceof Error ? error.message : "Could not load repository cartridge.");
+  }
 }
 
 function directSources(track: Track): string[] {
@@ -238,6 +314,10 @@ document.querySelector("#loadJson")!.addEventListener("click", () => {
   }
 });
 
+document.querySelector("#loadRepository")!.addEventListener("click", () => {
+  void loadSelectedRepositoryCartridge();
+});
+
 document.querySelector("#cacheAlbum")!.addEventListener("click", async () => {
   const urls = currentAlbum().tracks.flatMap(directSources);
   if (urls.length === 0) {
@@ -266,9 +346,10 @@ window.addEventListener("offline", updateNetwork);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
   });
 }
 
 populate();
 updateNetwork();
+void loadRepositoryCatalog();
