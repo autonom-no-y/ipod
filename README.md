@@ -11,27 +11,26 @@ npm run dev
 
 Open the shown URL on your phone. For PWA install and service-worker testing, use a secure HTTPS host or localhost.
 
-## JSON cartridge
+## Artist JSON cartridge
 
 ```json
 {
-  "cartridge_title": "My crate",
   "artist": "Artist",
+  "slug": "artist",
+  "updated_at": "2026-12-28",
   "albums": [
     {
       "album_title": "Album",
-      "artist": "Artist",
-      "artwork_url": "https://...",
+      "album_id": "OLAK5uy_...",
+      "cover_url": "https://...",
       "tracks": [
         {
           "track_number": 1,
           "title": "Track",
-          "artist": "Artist",
-          "album": "Album",
           "youtube_id": "VIDEO_ID",
           "direct_audio": "https://.../track.mp3",
           "audio_fallbacks": ["https://.../track.flac"],
-          "artwork_url": "https://..."
+          "duration_sec": 214
         }
       ]
     }
@@ -41,9 +40,10 @@ Open the shown URL on your phone. For PWA install and service-worker testing, us
 
 The app tries direct audio sources first, then the visible YouTube embed. Direct audio URLs are cached by the service worker. YouTube embeds cannot be cached or made offline.
 
-The panel also loads the catalog from the `autonom-no-y/ipod-json` repository.
-Choose a repository cartridge and tap **Load repository cartridge**. The catalog
-and cartridge files are fetched from raw GitHub URLs.
+The panel loads `manifest.json` from the `autonom-no-y/ipod-json` repository.
+The manifest lists artist slugs and cartridge file paths; selecting an artist
+fetches that one artist JSON cartridge from raw GitHub. Legacy `catalog.json`
+entries are accepted as a fallback.
 
 ## Generate a discography
 
@@ -51,7 +51,17 @@ and cartridge files are fetched from raw GitHub URLs.
 .\scripts\export-releases.ps1 -ReleasesUrl "https://www.youtube.com/@ArtistHandle/releases" -OutputPath "artist_discography.json"
 ```
 
-Requires `yt-dlp` on PATH. The script extracts album playlists from the Releases tab and writes the cartridge format.
+Requires `yt-dlp` on PATH. The script derives the artist from channel metadata/handle,
+extracts album playlists from the Releases tab, and writes the cartridge format.
+By default, releases whose track ownership does not match the channel are skipped
+as featured/collaboration releases. Use `-IncludeFeatured` to include every
+Releases-tab entry. Use `-ArtistOverride "Artist Name"` when channel metadata
+cannot produce the desired display name.
+When `-IncludeFeatured` is used, included albums receive `release_kind` and
+`featured_artists` metadata. Featured/collaboration albums use their YouTube
+channel names as the available featured-artist signal. Primary albums receive
+an empty `featured_artists` list because channel ownership alone cannot safely
+identify a featured artist on a primary album.
 
 ## PWA caching limitation
 

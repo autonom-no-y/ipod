@@ -10,6 +10,7 @@ body { margin: 0; min-width: 320px; min-height: 100vh; background: radial-gradie
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 
+.portrait-video { display: none; }
 .shell { min-height: 100vh; display: grid; place-items: center; gap: 32px; padding: 24px; }
 .ipod { width: min(92vw, 390px); padding: 18px 18px 26px; border-radius: 38px; background: linear-gradient(145deg, #d9d9d9, #8e8e8e); box-shadow: 0 24px 70px #000; color: #111; }
 .screen { position: relative; aspect-ratio: 1; overflow: hidden; border: 5px solid #222; border-radius: 20px; background: #d9e9ee; }
@@ -30,7 +31,8 @@ button { cursor: pointer; }
 .wheel .next { right: 22px; top: 102px; }
 .wheel .playpause { bottom: 22px; left: 82px; width: 76px; }
 .wheel .center { left: 78px; top: 78px; width: 84px; height: 84px; border-radius: 50%; background: #aaa; color: #111; }
-.panel { width: min(92vw, 520px); padding: 24px; border-radius: 24px; background: #181818; box-shadow: 0 20px 60px #000; }
+.panel { display: none; position: fixed; inset: 12px; overflow: auto; z-index: 30; width: min(92vw, 520px); padding: 24px; border-radius: 24px; background: #181818; box-shadow: 0 20px 60px #000; }
+.panel.open { display: block; }
 .panel h1 { margin-top: 0; }
 .panel label { display: grid; gap: 6px; margin: 14px 0; }
 .panel input, .panel textarea, .panel select { width: 100%; padding: 10px; border: 1px solid #555; border-radius: 8px; background: #0d0d0d; color: #fff; }
@@ -38,10 +40,39 @@ button { cursor: pointer; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #message { min-height: 24px; margin-top: 14px; color: #a9d7ff; }
 
+.browser { width: min(92vw, 520px); min-height: 70vh; padding: 24px; border-radius: 24px; background: #181818; box-shadow: 0 20px 60px #000; }
+.browser-header { display:flex; justify-content:space-between; align-items:center; }
+.browser-header h1 { margin: 4px 0 18px; }
+.eyebrow { color:#8ab9dd; font-size:12px; text-transform:uppercase; letter-spacing:.12em; }
+.alphabet { display:flex; flex-wrap:wrap; gap:5px; position:sticky; top:0; z-index:2; padding:10px 0; background:#181818; }
+.alphabet button { padding:5px 7px; border:0; border-radius:5px; background:#292929; color:#fff; }
+.artist-list { margin-top:10px; }
+.letter-group { scroll-margin-top:58px; }
+.letter-group h2 { margin:24px 0 8px; color:#8ab9dd; }
+.artist { margin-bottom:8px; border-radius:12px; overflow:hidden; background:#242424; }
+.artist-row { width:100%; display:flex; justify-content:space-between; padding:14px; border:0; background:#242424; color:#fff; text-align:left; font-size:16px; }
+.artist.expanded .artist-row { background:#303030; }
+.artist-banner { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px; background:linear-gradient(90deg,#31506d,#5b7b90); }
+.artist-banner div { display:flex; flex-direction:column; }
+.artist-banner span { font-size:11px; text-transform:uppercase; letter-spacing:.1em; }
+.shuffle-button { border:0; border-radius:18px; padding:9px 14px; background:#fff; color:#111; font-weight:700; }
+.album { padding:12px 14px 14px; border-top:1px solid #393939; }
+.album h3 { margin:6px 0 10px; font-size:14px; color:#ddd; }
+.track { display:block; width:100%; padding:9px 10px; border:0; border-bottom:1px solid #333; background:transparent; color:#fff; text-align:left; }
+.track:hover { background:#333; }
+.close-panel { margin-top:20px; }
+
 @media (min-width: 900px) {
   .shell { grid-template-columns: auto 520px; }
+  .panel.open { left:auto; right:12px; }
 }
-@media (max-width: 600px) {
-  .panel { display: none; }
-  .panel.open { display: block; position: fixed; inset: 12px; overflow: auto; z-index: 20; }
+@media (orientation: portrait) and (max-width: 700px) {
+  .portrait-video { display:block; width:100%; aspect-ratio:16/9; background:#000; }
+  .portrait-video .youtube { display:none; position:relative; inset:auto; width:100%; height:100%; }
+  .portrait-video .youtube.visible { display:block; }
+  .portrait-video iframe { width:100%; height:100%; border:0; }
+  .shell { display:block; padding:12px; }
+  .ipod { display:none; }
+  .browser { width:100%; min-height:70vh; padding:16px; }
+  .panel.open { inset:12px; width:auto; }
 }

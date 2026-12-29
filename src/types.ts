@@ -15,12 +15,14 @@ export interface Album {
   album_title: string;
   album_id?: string;
   artist?: string;
+  cover_url?: string;
   artwork_url?: string;
   tracks: Track[];
 }
 
-export interface Cartridge {
-  cartridge_title?: string;
-  artist?: string;
+export interface ArtistCartridge {
+  artist: string;
+  slug: string;
+  updated_at?: string;
   albums: Album[];
 }
