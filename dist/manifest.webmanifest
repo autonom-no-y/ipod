@@ -2,13 +2,13 @@
   "name": "Infinite iPod",
   "short_name": "iPod",
   "description": "A personal JSON-driven infinite iPod.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#090909",
   "theme_color": "#090909",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

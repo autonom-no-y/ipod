@@ -4,7 +4,7 @@ const AUDIO_CACHE = "infinite-ipod-audio-v1";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(APP_CACHE).then((cache) =>
-      cache.addAll(["/", "/manifest.webmanifest", "/icon.svg"])
+      cache.addAll(["./", "./manifest.webmanifest", "./icon.svg"])
     )
   );
   self.skipWaiting();
