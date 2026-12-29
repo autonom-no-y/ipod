@@ -8,398 +8,487 @@ const MANIFEST_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/m
 const LEGACY_CATALOG_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
 const RAW_BASE = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/";
 
-interface CatalogEntry {
-  title?: string;
-  artist?: string;
-  slug?: string;
-  file: string;
-}
-interface Catalog {
-  artists?: CatalogEntry[];
-  cartridges?: CatalogEntry[];
-}
-interface QueueItem { albumIndex: number; trackIndex: number }
+interface CatalogEntry { title?: string; artist?: string; slug?: string; file: string; }
+interface Catalog { artists?: CatalogEntry[]; cartridges?: CatalogEntry[]; }
+interface QueueItem { cartridgeSlug: string; albumIndex: number; trackIndex: number; }
 
-const app = document.querySelector<HTMLDivElement>("#app")!;
-let cartridge: ArtistCartridge = demoCartridge;
-let albumIndex = 0;
-let trackIndex = 0;
-let currentAudio: HTMLAudioElement | null = null;
+// ── State ──────────────────────────────────────────────────────────────────
 let entries: CatalogEntry[] = [{ artist: "Demo Artist", slug: "demo-artist", file: "" }];
-let expandedSlug = "demo-artist";
 const artistCache = new Map<string, ArtistCartridge>([["demo-artist", demoCartridge]]);
-let shuffleActive = false;
-let shuffleQueue: QueueItem[] = [];
-let shuffleQueueIndex = 0;
+let openArtistSlug = "";
+const openAlbums = new Set<string>(); // "slug:albumIndex"
 
-app.innerHTML = `
-  <div class="portrait-video"><div id="portraitYoutube" class="youtube"></div></div>
-  <main class="shell">
-    <section class="ipod">
-      <div class="screen">
-        <div class="status"><span>Infinite iPod</span><span id="network">online</span></div>
-        <div class="screen-content">
-          <div id="artwork" class="artwork">♬</div>
-          <div class="now"><span id="albumLabel"></span><strong id="trackLabel"></strong><span id="artistLabel"></span><button id="playButton" class="play">▶ Play</button></div>
-        </div>
-        <div id="youtube" class="youtube"></div>
-      </div>
-      <div class="wheel" id="wheel">
-        <button class="menu" data-action="menu">MENU</button>
-        <button class="prev" data-action="prev">◀◀</button>
-        <button class="next" data-action="next">▶▶</button>
-        <button class="playpause" data-action="playpause">▶▮▮</button>
-        <button class="center" data-action="select">SELECT</button>
-      </div>
-    </section>
-    <section class="browser">
-      <header class="browser-header"><div><span class="eyebrow">Infinite iPod</span><h1>Artists</h1></div><button id="utilityButton">＋ JSON</button></header>
-      <div id="alphabet" class="alphabet"></div>
-      <div id="message" role="status"></div>
-      <div id="artistList" class="artist-list"></div>
-    </section>
-    <aside class="panel" id="panel">
-      <h2>JSON utility</h2>
-      <label>Load artist JSON <input id="file" type="file" accept=".json,application/json" /></label>
-      <label>Or paste JSON <textarea id="json" rows="8" placeholder='{"artist":"Artist","slug":"artist","albums":[...]}'></textarea></label>
-      <button id="loadJson">Load pasted JSON</button>
-      <label>Album <select id="albumSelect"></select></label>
-      <label>Track <select id="trackSelect"></select></label>
-      <div class="actions"><button id="cacheAlbum">Cache direct audio album</button><button id="clearCache">Clear audio cache</button></div>
-      <button id="closePanel" class="close-panel">Close</button>
-    </aside>
-  </main>
-`;
+let queue: QueueItem[] = [];
+let queueIndex = 0;
+let isPlaying = false;
+let currentAudio: HTMLAudioElement | null = null;
+let nowItem: QueueItem | null = null;
 
-const albumSelect = document.querySelector<HTMLSelectElement>("#albumSelect")!;
-const trackSelect = document.querySelector<HTMLSelectElement>("#trackSelect")!;
-const message = document.querySelector<HTMLDivElement>("#message")!;
-const trackLabel = document.querySelector<HTMLElement>("#trackLabel")!;
-const albumLabel = document.querySelector<HTMLElement>("#albumLabel")!;
-const artistLabel = document.querySelector<HTMLElement>("#artistLabel")!;
-const artwork = document.querySelector<HTMLElement>("#artwork")!;
-const youtube = document.querySelector<HTMLDivElement>("#youtube")!;
-const portraitYoutube = document.querySelector<HTMLDivElement>("#portraitYoutube")!;
-const network = document.querySelector<HTMLElement>("#network")!;
-const artistList = document.querySelector<HTMLDivElement>("#artistList")!;
-const alphabet = document.querySelector<HTMLDivElement>("#alphabet")!;
-const panel = document.querySelector<HTMLElement>("#panel")!;
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-}
-function slugify(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artist";
-}
-function entryName(entry: CatalogEntry): string {
-  return entry.artist ?? entry.title ?? entry.slug ?? "Unknown artist";
-}
-function entrySlug(entry: CatalogEntry): string {
-  return entry.slug ?? slugify(entryName(entry));
-}
-function setMessage(text: string): void { message.textContent = text; }
+// ── Helpers ────────────────────────────────────────────────────────────────
+function entryName(e: CatalogEntry) { return e.artist ?? e.title ?? e.slug ?? "Unknown"; }
+function entrySlug(e: CatalogEntry) { return e.slug ?? slugify(entryName(e)); }
+function slugify(v: string) { return v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "artist"; }
+function esc(v: string) { return v.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]!); }
+function albumKey(slug: string, ai: number) { return `${slug}:${ai}`; }
 async function fetchJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not fetch ${url}: HTTP ${response.status}`);
-  return response.json() as Promise<T>;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}: ${url}`);
+  return r.json() as Promise<T>;
 }
-function repositoryFileUrl(file: string): string {
-  if (!file || file.startsWith("/") || file.includes("\\") || file.split("/").includes("..")) throw new Error("Manifest contains an invalid cartridge path.");
+function repoUrl(file: string) {
+  if (!file || file.startsWith("/") || file.includes("\\") || file.split("/").includes("..")) throw new Error("Invalid cartridge path.");
   return `${RAW_BASE}${file}`;
 }
-function currentAlbum(): Album { return cartridge.albums[albumIndex]; }
-function currentTrack(): Track { return currentAlbum().tracks[trackIndex]; }
+function directSources(t: Track): string[] {
+  return [t.direct_audio, ...(t.audio_fallbacks ?? [])].filter((v): v is string => Boolean(v));
+}
+function setMsg(text: string) { document.getElementById("message")!.textContent = text; }
 
-function updateNow(): void {
-  const album = currentAlbum();
-  const track = currentTrack();
-  trackLabel.textContent = track.title;
-  albumLabel.textContent = album.album_title;
-  artistLabel.textContent = track.artist ?? album.artist ?? cartridge.artist;
-  artwork.textContent = "♬";
-  artwork.style.backgroundImage = "";
-  const url = track.artwork_url ?? album.cover_url ?? album.artwork_url;
-  if (url) artwork.style.backgroundImage = `url("${url}")`;
-  else lookupArtwork(artistLabel.textContent, album.album_title).then((found) => {
-    if (found && currentTrack() === track) artwork.style.backgroundImage = `url("${found}")`;
-  }).catch(() => undefined);
-  youtube.classList.remove("visible");
-  portraitYoutube.classList.remove("visible");
-  youtube.innerHTML = "";
-  portraitYoutube.innerHTML = "";
-}
+// ── DOM scaffold ───────────────────────────────────────────────────────────
+document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
+<div class="library" id="library">
+  <div class="lib-header">
+    <div class="lib-header-row">
+      <div><div class="subtitle">Infinite iPod</div><h1>Artists</h1></div>
+      <button class="util-btn" id="utilBtn">⚙ Utility</button>
+    </div>
+    <div class="alpha-bar" id="alphaBar"></div>
+  </div>
+  <div id="message"></div>
+  <div class="artist-list" id="artistList"></div>
+</div>
 
-function populate(): void {
-  albumSelect.innerHTML = cartridge.albums.map((album, index) => `<option value="${index}">${escapeHtml(album.album_title)}</option>`).join("");
-  albumSelect.value = String(albumIndex);
-  populateTracks();
-  updateNow();
-}
-function populateTracks(): void {
-  trackSelect.innerHTML = currentAlbum().tracks.map((track, index) => `<option value="${index}">${track.track_number ?? index + 1}. ${escapeHtml(track.title)}</option>`).join("");
-  trackSelect.value = String(trackIndex);
-}
-function loadCartridge(value: ArtistCartridge, entry?: CatalogEntry): void {
-  if (typeof value.artist !== "string" || !Array.isArray(value.albums) || value.albums.length === 0) throw new Error("Cartridge needs an artist and non-empty albums array.");
-  const normalized = { ...value, slug: value.slug || slugify(value.artist) };
-  cartridge = normalized;
-  albumIndex = 0;
-  trackIndex = 0;
-  const currentEntry = entry ?? { artist: normalized.artist, slug: normalized.slug, file: "" };
-  expandedSlug = normalized.slug;
-  artistCache.set(normalized.slug, normalized);
-  if (entry?.file === "") {
-    entries = entries.filter((item) => entrySlug(item) !== normalized.slug);
-    entries.push(currentEntry);
-    entries.sort((a, b) => entryName(a).localeCompare(entryName(b)));
-  }
-  populate();
-  renderBrowser();
-}
+<div class="now-bar" id="nowBar">
+  <div class="now-bar-main">
+    <div class="now-art" id="nowArt">♬</div>
+    <div class="now-info">
+      <strong id="nowTitle">Not playing</strong>
+      <span id="nowSub">—</span>
+    </div>
+    <div class="now-controls">
+      <button class="btn-prev" id="btnPrev" title="Previous">⏮</button>
+      <button class="btn-playpause" id="btnPlay" title="Play/Pause">▶</button>
+      <button class="btn-next" id="btnNext" title="Next">⏭</button>
+    </div>
+  </div>
+  <div class="now-progress"><div class="now-progress-fill" id="progressFill"></div></div>
+</div>
 
-function renderAlphabet(): void {
+<div id="ytContainer" class=""></div>
+
+<div class="util-panel" id="utilPanel">
+  <div class="util-sheet">
+    <h2>Utility</h2>
+    <label>Load artist JSON file<input id="fileInput" type="file" accept=".json,application/json" /></label>
+    <label>Or paste JSON<textarea id="jsonInput" rows="6" placeholder='{"artist":"...","albums":[]}'></textarea></label>
+    <div class="util-row"><button class="btn-accent" id="loadJsonBtn">Load JSON</button></div>
+    <label style="margin-top:16px">Cache album audio
+      <select id="albumSelect"></select>
+    </label>
+    <div class="util-row">
+      <button id="cacheBtn">Cache album</button>
+      <button id="clearBtn">Clear cache</button>
+    </div>
+    <button class="util-close" id="utilClose">Close</button>
+  </div>
+</div>
+`;
+
+// ── Element refs ───────────────────────────────────────────────────────────
+const artistList = document.getElementById("artistList")!;
+const alphaBar = document.getElementById("alphaBar")!;
+const nowArt = document.getElementById("nowArt")!;
+const nowTitle = document.getElementById("nowTitle")!;
+const nowSub = document.getElementById("nowSub")!;
+const btnPlay = document.getElementById("btnPlay")!;
+const progressFill = document.getElementById("progressFill") as HTMLElement;
+const ytContainer = document.getElementById("ytContainer")!;
+const utilPanel = document.getElementById("utilPanel")!;
+const albumSelect = document.getElementById("albumSelect") as HTMLSelectElement;
+
+// ── Render ─────────────────────────────────────────────────────────────────
+function renderAlphaBar() {
   const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
-  alphabet.innerHTML = letters.map((letter) => `<button data-letter="${letter}">${letter}</button>`).join("");
+  alphaBar.innerHTML = letters.map(l => `<button data-letter="${l}">${l}</button>`).join("");
 }
-function renderBrowser(): void {
+
+function renderArtistList() {
   const sorted = [...entries].sort((a, b) => entryName(a).localeCompare(entryName(b)));
   const groups = new Map<string, CatalogEntry[]>();
-  for (const entry of sorted) {
-    const letter = /^[A-Z]/i.test(entryName(entry)) ? entryName(entry)[0].toUpperCase() : "#";
-    const group = groups.get(letter) ?? [];
-    group.push(entry);
-    groups.set(letter, group);
+  for (const e of sorted) {
+    const l = /^[A-Z]/i.test(entryName(e)) ? entryName(e)[0].toUpperCase() : "#";
+    if (!groups.has(l)) groups.set(l, []);
+    groups.get(l)!.push(e);
   }
   artistList.innerHTML = [...groups.entries()].map(([letter, group]) => `
-    <section class="letter-group" id="letter-${letter}">
-      <h2>${letter}</h2>
-      ${group.map((entry) => renderArtist(entry)).join("")}
-    </section>`).join("");
+    <div class="letter-group" id="letter-${letter}">
+      <div class="letter-heading">${letter}</div>
+      ${group.map(renderArtistItem).join("")}
+    </div>`).join("");
 }
-function renderArtist(entry: CatalogEntry): string {
+
+function renderArtistItem(entry: CatalogEntry): string {
   const slug = entrySlug(entry);
   const name = entryName(entry);
   const loaded = artistCache.get(slug);
-  const expanded = expandedSlug === slug && Boolean(loaded);
-  const banner = expanded ? `
-    <div class="artist-banner"><div><span>Artist library</span><strong>${escapeHtml(name)}</strong></div><button class="shuffle-button" data-shuffle="${slug}">${shuffleActive && expandedSlug === slug ? "■ Stop shuffle" : "▶ Shuffle"}</button></div>` : "";
-  const albums = expanded ? loaded!.albums.map((album, albumIndexValue) => `
-    <div class="album"><h3>${escapeHtml(album.album_title)}</h3>
-      ${album.tracks.map((track, trackIndexValue) => `<button class="track" data-album="${albumIndexValue}" data-track="${trackIndexValue}" data-slug="${slug}">${track.track_number ?? trackIndexValue + 1}. ${escapeHtml(track.title)}</button>`).join("")}
-    </div>`).join("") : "";
-  return `<article class="artist ${expanded ? "expanded" : ""}">
-    <button class="artist-row" data-artist="${slug}"><span>${escapeHtml(name)}</span><span>${expanded ? "−" : "＋"}</span></button>
-    ${banner}${albums}
-  </article>`;
+  const open = openArtistSlug === slug && Boolean(loaded);
+  const albumCount = loaded ? `${loaded.albums.length} album${loaded.albums.length !== 1 ? "s" : ""}` : "";
+  const firstArt = loaded?.albums[0]?.cover_url ?? loaded?.albums[0]?.artwork_url ?? "";
+  const avatarInner = firstArt ? `<img src="${esc(firstArt)}" alt="" loading="lazy">` : "♪";
+
+  const panel = open ? `
+    <div class="artist-panel">
+      <div class="artist-actions">
+        <button class="btn-play-all" data-play-artist="${slug}">▶ Play All</button>
+        <button class="btn-shuffle-all" data-shuffle-artist="${slug}">⇄ Shuffle</button>
+      </div>
+      ${loaded!.albums.map((album, ai) => renderAlbumItem(slug, album, ai)).join("")}
+    </div>` : "";
+
+  return `
+    <div class="artist-item${open ? " open" : ""}" id="artist-${slug}">
+      <button class="artist-row" data-artist="${slug}">
+        <div class="artist-avatar">${avatarInner}</div>
+        <div class="artist-row-info">
+          <strong>${esc(name)}</strong>
+          <span>${albumCount}</span>
+        </div>
+        <span class="artist-row-chevron">›</span>
+      </button>
+      ${panel}
+    </div>`;
 }
 
-async function loadArtist(entry: CatalogEntry): Promise<void> {
-  const slug = entrySlug(entry);
-  if (expandedSlug === slug) {
-    expandedSlug = "";
-    renderBrowser();
+function renderAlbumItem(slug: string, album: Album, ai: number): string {
+  const key = albumKey(slug, ai);
+  const open = openAlbums.has(key);
+  const artUrl = album.cover_url ?? album.artwork_url ?? "";
+  const artInner = artUrl ? `<img src="${esc(artUrl)}" alt="" loading="lazy">` : "♫";
+  const trackCount = `${album.tracks.length} track${album.tracks.length !== 1 ? "s" : ""}`;
+
+  const panel = open ? `
+    <div class="album-panel">
+      <div class="album-actions">
+        <button class="btn-play-album" data-play-album="${slug}:${ai}">▶ Play Album</button>
+        <button class="btn-shuffle-album" data-shuffle-album="${slug}:${ai}">⇄ Shuffle</button>
+      </div>
+      ${album.tracks.map((track, ti) => renderTrackRow(slug, ai, ti, track)).join("")}
+    </div>` : "";
+
+  return `
+    <div class="album-item${open ? " open" : ""}" id="album-${key}">
+      <button class="album-row" data-album="${key}">
+        <div class="album-art">${artInner}</div>
+        <div class="album-row-info">
+          <strong>${esc(album.album_title)}</strong>
+          <span>${trackCount}</span>
+        </div>
+        <span class="album-row-chevron">›</span>
+      </button>
+      ${panel}
+    </div>`;
+}
+
+function renderTrackRow(slug: string, ai: number, ti: number, track: Track): string {
+  const playing = nowItem?.cartridgeSlug === slug && nowItem.albumIndex === ai && nowItem.trackIndex === ti && isPlaying;
+  const num = track.track_number ?? ti + 1;
+  const dur = track.duration_sec ? formatDur(track.duration_sec) : "";
+  return `
+    <button class="track-row${playing ? " playing" : ""}" data-play-track="${slug}:${ai}:${ti}">
+      <span class="track-num">${playing ? "▶" : num}</span>
+      <span class="track-info">
+        <strong>${esc(track.title)}</strong>
+        ${dur ? `<span>${dur}</span>` : ""}
+      </span>
+      <span class="track-play-btn">${playing ? "▶" : "▷"}</span>
+    </button>`;
+}
+
+function formatDur(sec: number): string {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// ── Now-playing bar ────────────────────────────────────────────────────────
+function updateNowBar() {
+  if (!nowItem) { nowTitle.textContent = "Not playing"; nowSub.textContent = "—"; return; }
+  const c = artistCache.get(nowItem.cartridgeSlug)!;
+  const album = c.albums[nowItem.albumIndex];
+  const track = album.tracks[nowItem.trackIndex];
+  nowTitle.textContent = track.title;
+  nowSub.textContent = `${track.artist ?? album.artist ?? c.artist} · ${album.album_title}`;
+  btnPlay.textContent = isPlaying ? "⏸" : "▶";
+
+  // artwork
+  nowArt.innerHTML = "♬";
+  const artUrl = track.artwork_url ?? album.cover_url ?? album.artwork_url ?? "";
+  if (artUrl) {
+    nowArt.innerHTML = `<img src="${esc(artUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
+  } else {
+    lookupArtwork(track.artist ?? c.artist, album.album_title).then(found => {
+      if (found && nowItem?.trackIndex === nowItem?.trackIndex) {
+        nowArt.innerHTML = `<img src="${esc(found)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
+      }
+    }).catch(() => undefined);
+  }
+}
+
+// ── Playback ───────────────────────────────────────────────────────────────
+async function playItem(item: QueueItem): Promise<void> {
+  nowItem = item;
+  isPlaying = true;
+  updateNowBar();
+  renderArtistList(); // refresh playing highlight
+
+  const c = artistCache.get(item.cartridgeSlug)!;
+  const track = c.albums[item.albumIndex].tracks[item.trackIndex];
+
+  if (currentAudio) { currentAudio.pause(); currentAudio.onended = null; currentAudio = null; }
+  ytContainer.className = "";
+  ytContainer.innerHTML = "";
+
+  // try direct audio
+  for (const src of directSources(track)) {
+    const cached = await isCached(src);
+    const audio = new Audio(src);
+    audio.onended = () => advanceQueue();
+    audio.ontimeupdate = () => {
+      if (audio.duration) progressFill.style.width = `${(audio.currentTime / audio.duration) * 100}%`;
+    };
+    try {
+      await audio.play();
+      currentAudio = audio;
+      setMsg(cached ? "Playing cached audio." : "Playing.");
+      return;
+    } catch { continue; }
+  }
+
+  // YouTube fallback
+  if (track.youtube_id) {
+    ytContainer.className = "visible";
+    ytContainer.innerHTML = `
+      <button id="ytClose" style="position:absolute;top:4px;right:4px;background:rgba(0,0,0,.7);color:#fff;border-radius:50%;width:22px;height:22px;font-size:12px;display:grid;place-items:center;z-index:1">✕</button>
+      <iframe src="https://www.youtube-nocookie.com/embed/${track.youtube_id}?autoplay=1&playsinline=1&rel=0"
+        allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
+        style="width:100%;height:100%;border:0;border-radius:10px"></iframe>`;
+    document.getElementById("ytClose")?.addEventListener("click", () => { ytContainer.className = ""; ytContainer.innerHTML = ""; });
+    setMsg("Playing via YouTube.");
+  } else {
+    setMsg("No playable source.");
+    isPlaying = false;
+    updateNowBar();
+  }
+}
+
+function advanceQueue() {
+  if (queueIndex < queue.length - 1) {
+    queueIndex++;
+    void playItem(queue[queueIndex]);
+  } else {
+    isPlaying = false;
+    progressFill.style.width = "0%";
+    updateNowBar();
+    renderArtistList();
+  }
+}
+
+function buildArtistQueue(slug: string, shuffle = false): QueueItem[] {
+  const c = artistCache.get(slug)!;
+  const items: QueueItem[] = c.albums.flatMap((album, ai) =>
+    album.tracks.map((_, ti) => ({ cartridgeSlug: slug, albumIndex: ai, trackIndex: ti }))
+  );
+  if (shuffle) for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+function buildAlbumQueue(slug: string, ai: number, shuffle = false): QueueItem[] {
+  const c = artistCache.get(slug)!;
+  const items: QueueItem[] = c.albums[ai].tracks.map((_, ti) => ({ cartridgeSlug: slug, albumIndex: ai, trackIndex: ti }));
+  if (shuffle) for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+function startQueue(items: QueueItem[]) {
+  queue = items;
+  queueIndex = 0;
+  void playItem(queue[0]);
+}
+
+// ── Artist loading ─────────────────────────────────────────────────────────
+async function toggleArtist(slug: string): Promise<void> {
+  if (openArtistSlug === slug) {
+    openArtistSlug = "";
+    renderArtistList();
     return;
   }
-  expandedSlug = slug;
-  let value = artistCache.get(slug);
-  if (!value && entry.file) {
-    setMessage(`Loading ${entryName(entry)}...`);
+  openArtistSlug = slug;
+  if (!artistCache.has(slug)) {
+    const entry = entries.find(e => entrySlug(e) === slug);
+    if (!entry?.file) { setMsg("Artist not loaded."); return; }
+    setMsg(`Loading ${entryName(entry)}…`);
     try {
-      value = await fetchJson<ArtistCartridge>(repositoryFileUrl(entry.file));
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load artist.");
-      expandedSlug = "";
-      renderBrowser();
+      const data = await fetchJson<ArtistCartridge>(repoUrl(entry.file));
+      artistCache.set(slug, data);
+      setMsg("");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Load failed.");
+      openArtistSlug = "";
+      renderArtistList();
       return;
     }
   }
-  if (!value) {
-    setMessage("This artist is not loaded.");
-    expandedSlug = "";
-    renderBrowser();
-    return;
-  }
-  cartridge = value;
-  albumIndex = 0;
-  trackIndex = 0;
-  artistCache.set(slug, value);
-  populate();
-  setMessage(`Loaded ${entryName(entry)}.`);
-  renderBrowser();
+  renderArtistList();
+  requestAnimationFrame(() => document.getElementById(`artist-${slug}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
 }
 
-async function loadRepositoryCatalog(): Promise<void> {
+// ── Utility panel helpers ──────────────────────────────────────────────────
+function populateAlbumSelect() {
+  if (!nowItem) return;
+  const c = artistCache.get(nowItem.cartridgeSlug);
+  if (!c) return;
+  albumSelect.innerHTML = c.albums.map((a, i) => `<option value="${i}">${esc(a.album_title)}</option>`).join("");
+}
+
+function loadCartridge(value: ArtistCartridge) {
+  if (typeof value.artist !== "string" || !Array.isArray(value.albums) || !value.albums.length)
+    throw new Error("Cartridge needs artist and non-empty albums.");
+  const slug = value.slug || slugify(value.artist);
+  const normalized = { ...value, slug };
+  artistCache.set(slug, normalized);
+  if (!entries.find(e => entrySlug(e) === slug)) {
+    entries.push({ artist: normalized.artist, slug, file: "" });
+    entries.sort((a, b) => entryName(a).localeCompare(entryName(b)));
+  }
+  openArtistSlug = slug;
+  renderArtistList();
+}
+
+// ── Event delegation ───────────────────────────────────────────────────────
+artistList.addEventListener("click", async (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>("button");
+  if (!btn) return;
+
+  // Artist toggle
+  if (btn.dataset.artist) { await toggleArtist(btn.dataset.artist); return; }
+
+  // Album toggle
+  if (btn.dataset.album) {
+    const key = btn.dataset.album;
+    openAlbums.has(key) ? openAlbums.delete(key) : openAlbums.add(key);
+    renderArtistList();
+    requestAnimationFrame(() => document.getElementById(`album-${key}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    return;
+  }
+
+  // Play track
+  if (btn.dataset.playTrack) {
+    const [slug, ai, ti] = btn.dataset.playTrack.split(":");
+    // build queue from album, start at this track
+    const albumItems = buildAlbumQueue(slug, Number(ai));
+    const startIdx = albumItems.findIndex(item => item.trackIndex === Number(ti));
+    queue = albumItems;
+    queueIndex = startIdx >= 0 ? startIdx : 0;
+    void playItem(queue[queueIndex]);
+    return;
+  }
+
+  // Play artist
+  if (btn.dataset.playArtist) { startQueue(buildArtistQueue(btn.dataset.playArtist)); return; }
+  if (btn.dataset.shuffleArtist) { startQueue(buildArtistQueue(btn.dataset.shuffleArtist, true)); return; }
+
+  // Play album
+  if (btn.dataset.playAlbum) {
+    const [slug, ai] = btn.dataset.playAlbum.split(":");
+    startQueue(buildAlbumQueue(slug, Number(ai)));
+    return;
+  }
+  if (btn.dataset.shuffleAlbum) {
+    const [slug, ai] = btn.dataset.shuffleAlbum.split(":");
+    startQueue(buildAlbumQueue(slug, Number(ai), true));
+    return;
+  }
+});
+
+alphaBar.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+  if (!btn?.dataset.letter) return;
+  document.getElementById(`letter-${btn.dataset.letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+document.getElementById("btnPlay")!.addEventListener("click", () => {
+  if (!nowItem) return;
+  if (currentAudio) {
+    if (currentAudio.paused) { void currentAudio.play(); isPlaying = true; }
+    else { currentAudio.pause(); isPlaying = false; }
+    btnPlay.textContent = isPlaying ? "⏸" : "▶";
+  }
+});
+document.getElementById("btnPrev")!.addEventListener("click", () => {
+  if (queueIndex > 0) { queueIndex--; void playItem(queue[queueIndex]); }
+});
+document.getElementById("btnNext")!.addEventListener("click", () => {
+  if (queueIndex < queue.length - 1) { queueIndex++; void playItem(queue[queueIndex]); }
+});
+
+// Utility panel
+document.getElementById("utilBtn")!.addEventListener("click", () => { populateAlbumSelect(); utilPanel.classList.add("open"); });
+document.getElementById("utilClose")!.addEventListener("click", () => utilPanel.classList.remove("open"));
+utilPanel.addEventListener("click", (e) => { if (e.target === utilPanel) utilPanel.classList.remove("open"); });
+
+document.getElementById("fileInput")!.addEventListener("change", async (e) => {
+  const file = (e.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try { loadCartridge(JSON.parse(await file.text()) as ArtistCartridge); setMsg(`Loaded ${file.name}.`); }
+  catch (err) { setMsg(err instanceof Error ? err.message : "Load failed."); }
+});
+document.getElementById("loadJsonBtn")!.addEventListener("click", () => {
+  try { loadCartridge(JSON.parse((document.getElementById("jsonInput") as HTMLTextAreaElement).value) as ArtistCartridge); setMsg("Loaded JSON."); }
+  catch (err) { setMsg(err instanceof Error ? err.message : "Invalid JSON."); }
+});
+document.getElementById("cacheBtn")!.addEventListener("click", async () => {
+  if (!nowItem) { setMsg("Nothing playing."); return; }
+  const c = artistCache.get(nowItem.cartridgeSlug)!;
+  const ai = Number(albumSelect.value);
+  const urls = c.albums[ai].tracks.flatMap(directSources);
+  if (!urls.length) { setMsg("No direct audio URLs."); return; }
+  try { await cacheCurrentAlbum(urls); setMsg(`Cached ${urls.length} source(s).`); }
+  catch (err) { setMsg(err instanceof Error ? err.message : "Cache failed."); }
+});
+document.getElementById("clearBtn")!.addEventListener("click", async () => {
+  await clearAudioCache(); setMsg("Cache cleared.");
+});
+
+// ── Service worker ─────────────────────────────────────────────────────────
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined));
+}
+
+// ── Boot ───────────────────────────────────────────────────────────────────
+renderAlphaBar();
+renderArtistList();
+updateNowBar();
+
+async function loadCatalog() {
   try {
     let catalog: Catalog;
     try { catalog = await fetchJson<Catalog>(MANIFEST_URL); }
     catch { catalog = await fetchJson<Catalog>(LEGACY_CATALOG_URL); }
     const found = catalog.artists ?? catalog.cartridges;
-    if (!Array.isArray(found)) throw new Error("Repository manifest needs an artists array.");
+    if (!Array.isArray(found)) throw new Error("Manifest needs an artists array.");
     entries = found;
     entries.sort((a, b) => entryName(a).localeCompare(entryName(b)));
-    renderAlphabet();
-    renderBrowser();
-  } catch (error) {
-    setMessage(error instanceof Error ? error.message : "Could not load repository manifest.");
-    renderAlphabet();
-    renderBrowser();
+    renderAlphaBar();
+    renderArtistList();
+  } catch (err) {
+    setMsg(err instanceof Error ? err.message : "Could not load catalog.");
+    renderAlphaBar();
+    renderArtistList();
   }
 }
-
-function directSources(track: Track): string[] {
-  return [track.direct_audio, ...(track.audio_fallbacks ?? [])].filter((value): value is string => Boolean(value));
-}
-async function playDirect(track: Track): Promise<boolean> {
-  for (const source of directSources(track)) {
-    const cached = await isCached(source);
-    const audio = currentAudio ?? new Audio();
-    audio.src = source;
-    audio.onended = () => { if (shuffleActive) playShuffleNext(); };
-    try {
-      await audio.play();
-      currentAudio = audio;
-      setMessage(cached ? "Playing cached direct audio." : "Playing direct audio.");
-      return true;
-    } catch { continue; }
-  }
-  return false;
-}
-function playYoutube(track: Track): void {
-  if (!track.youtube_id) {
-    setMessage("No playable source for this track.");
-    return;
-  }
-  const iframe = `<iframe src="https://www.youtube-nocookie.com/embed/${track.youtube_id}?autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
-  youtube.classList.add("visible");
-  portraitYoutube.classList.add("visible");
-  youtube.innerHTML = iframe;
-  portraitYoutube.innerHTML = iframe;
-  setMessage("Playing visible YouTube embed.");
-}
-async function play(): Promise<void> {
-  const track = currentTrack();
-  if (currentAudio && !currentAudio.paused) currentAudio.pause();
-  if (await playDirect(track)) return;
-  playYoutube(track);
-}
-function stopShuffle(): void {
-  shuffleActive = false;
-  shuffleQueue = [];
-  shuffleQueueIndex = 0;
-  if (currentAudio && !currentAudio.paused) currentAudio.pause();
-  renderBrowser();
-}
-function playShuffleNext(): void {
-  if (!shuffleActive || shuffleQueueIndex >= shuffleQueue.length) return;
-  const item = shuffleQueue[shuffleQueueIndex++];
-  albumIndex = item.albumIndex;
-  trackIndex = item.trackIndex;
-  albumSelect.value = String(albumIndex);
-  populateTracks();
-  trackSelect.value = String(trackIndex);
-  updateNow();
-  void play();
-}
-function toggleShuffle(): void {
-  if (shuffleActive) {
-    stopShuffle();
-    return;
-  }
-  const value = artistCache.get(expandedSlug);
-  if (!value) return;
-  shuffleQueue = value.albums.flatMap((album, albumIndexValue) => album.tracks.map((_, trackIndexValue) => ({ albumIndex: albumIndexValue, trackIndex: trackIndexValue })));
-  for (let index = shuffleQueue.length - 1; index > 0; index--) {
-    const randomIndex = Math.floor(Math.random() * (index + 1));
-    [shuffleQueue[index], shuffleQueue[randomIndex]] = [shuffleQueue[randomIndex], shuffleQueue[index]];
-  }
-  shuffleQueueIndex = 0;
-  shuffleActive = true;
-  renderBrowser();
-  playShuffleNext();
-}
-function selectTrack(album: number, track: number): void {
-  stopShuffle();
-  albumIndex = album;
-  trackIndex = track;
-  albumSelect.value = String(albumIndex);
-  populateTracks();
-  trackSelect.value = String(trackIndex);
-  updateNow();
-  void play();
-}
-function nextTrack(): void {
-  stopShuffle();
-  const album = currentAlbum();
-  if (trackIndex < album.tracks.length - 1) trackIndex++;
-  else if (albumIndex < cartridge.albums.length - 1) { albumIndex++; trackIndex = 0; }
-  else { albumIndex = 0; trackIndex = 0; }
-  albumSelect.value = String(albumIndex); populateTracks(); trackSelect.value = String(trackIndex); updateNow();
-}
-function previousTrack(): void {
-  stopShuffle();
-  if (trackIndex > 0) trackIndex--;
-  else if (albumIndex > 0) { albumIndex--; trackIndex = currentAlbum().tracks.length - 1; }
-  albumSelect.value = String(albumIndex); populateTracks(); trackSelect.value = String(trackIndex); updateNow();
-}
-
-artistList.addEventListener("click", (event) => {
-  const target = (event.target as HTMLElement).closest<HTMLElement>("button");
-  if (!target) return;
-  if (target.dataset.artist) void loadArtist(entries.find((entry) => entrySlug(entry) === target.dataset.artist)!);
-  if (target.dataset.shuffle) toggleShuffle();
-  if (target.dataset.album && target.dataset.track && target.dataset.slug) selectTrack(Number(target.dataset.album), Number(target.dataset.track));
-});
-alphabet.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
-  if (!button) return;
-  document.querySelector(`#letter-${button.dataset.letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-});
-document.querySelector("#wheel")!.addEventListener("click", (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
-  if (!button) return;
-  const action = button.dataset.action;
-  if (action === "next") nextTrack();
-  if (action === "prev") previousTrack();
-  if (action === "playpause" || action === "select") void play();
-  if (action === "menu") panel.classList.toggle("open");
-});
-document.querySelector("#utilityButton")!.addEventListener("click", () => panel.classList.add("open"));
-document.querySelector("#closePanel")!.addEventListener("click", () => panel.classList.remove("open"));
-document.querySelector("#playButton")!.addEventListener("click", () => void play());
-albumSelect.addEventListener("change", () => { albumIndex = Number(albumSelect.value); trackIndex = 0; populateTracks(); trackSelect.value = "0"; updateNow(); });
-trackSelect.addEventListener("change", () => { trackIndex = Number(trackSelect.value); updateNow(); });
-document.querySelector<HTMLInputElement>("#file")!.addEventListener("change", async (event) => {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  try {
-    const value = JSON.parse(await file.text()) as ArtistCartridge;
-    loadCartridge(value, { artist: value.artist, slug: value.slug || slugify(value.artist), file: "" });
-    setMessage(`Loaded ${file.name}.`);
-  } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load JSON."); }
-});
-document.querySelector("#loadJson")!.addEventListener("click", () => {
-  try {
-    const value = JSON.parse(document.querySelector<HTMLTextAreaElement>("#json")!.value) as ArtistCartridge;
-    loadCartridge(value, { artist: value.artist, slug: value.slug || slugify(value.artist), file: "" });
-    setMessage("Loaded pasted JSON.");
-  } catch (error) { setMessage(error instanceof Error ? error.message : "Invalid JSON."); }
-});
-document.querySelector("#cacheAlbum")!.addEventListener("click", async () => {
-  const urls = currentAlbum().tracks.flatMap(directSources);
-  if (!urls.length) { setMessage("This album has no direct audio URLs."); return; }
-  try { await cacheCurrentAlbum(urls); setMessage(`Cached ${urls.length} direct audio source(s).`); }
-  catch (error) { setMessage(error instanceof Error ? error.message : "Cache failed."); }
-});
-document.querySelector("#clearCache")!.addEventListener("click", async () => {
-  await clearAudioCache();
-  setMessage("Audio cache cleared.");
-});
-function updateNetwork(): void { network.textContent = navigator.onLine ? "online" : "offline"; }
-window.addEventListener("online", updateNetwork);
-window.addEventListener("offline", updateNetwork);
-if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined));
-
-renderAlphabet();
-populate();
-updateNetwork();
-void loadRepositoryCatalog();
+void loadCatalog();
