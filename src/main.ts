@@ -147,6 +147,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
 <div class="util-panel" id="utilPanel">
   <div class="util-sheet">
     <h2>Utility</h2>
+    <p class="util-note">To reduce ads, <a href="https://youtube.com" target="_blank" rel="noopener">sign in to YouTube</a> with a Premium account in your browser — the player picks it up automatically.</p>
     <label style="margin-top:16px">Cache album audio
       <select id="albumSelect"></select>
     </label>

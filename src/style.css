@@ -201,6 +201,8 @@ button { cursor: pointer; font: inherit; border: 0; background: none; color: inh
 }
 .util-row .btn-accent { background: var(--accent); color: #fff; }
 .util-close { margin-top: 16px; width: 100%; padding: 12px; border-radius: 10px; background: var(--surface3); font-size: 15px; font-weight: 600; }
+.util-note { font-size: 13px; color: var(--text2); margin-bottom: 16px; line-height: 1.5; }
+.util-note a { color: var(--accent); text-decoration: none; }
 
 /* ── Safe area ── */
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
