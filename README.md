@@ -1,35 +1,80 @@
-# Infinite iPod
+# ipod
 
-Phone-first PWA prototype with a visible YouTube-nocookie embed and direct-audio fallbacks.
+A web-based iPod interface PWA. Reads cartridge JSON files from `ipod-json` to populate the music library and displays cover art using the `artwork_url` field in each album entry.
 
-## Run
+---
+
+## The Three Repos
+
+### [ipod](https://github.com/autonom-no-y/ipod) ← you are here
+The front-end. A phone-first PWA that loads artist cartridges on demand, plays audio via YouTube embed, and displays cover art served from Cloudflare R2.
+
+### [ipod-json](https://github.com/autonom-no-y/ipod-json)
+The cartridge builder. Scripts pull YouTube Music playlist data and generate the JSON cartridge files consumed by this app. Maintains `catalog.json`, `albums.csv`, and `artist-avatars.json`.
+
+### [ipod-covers](https://github.com/autonom-no-y/ipod-covers)
+The artwork pipeline. Fetches cover art from YouTube Music, uploads it to Cloudflare R2, and patches the CDN URLs back into the cartridges via GitHub Actions.
+
+---
+
+## How It Works
+
+```
+catalog.json + artist-avatars.json
+        │
+        │  fetched on boot
+        ▼
+Artist list renders with lazy-loaded avatars
+        │
+        │  user taps artist
+        ▼
+cartridges/<output_name>.json fetched on demand
+        │
+        │  user taps track
+        ▼
+YouTube nocookie embed plays track
+```
+
+---
+
+## URLs
+
+```text
+https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json
+https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/artist-avatars.json
+https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/cartridges/<output_name>.json
+```
+
+---
+
+## Run locally
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Open the shown URL on your phone. For PWA install and service-worker testing, use a secure HTTPS host or localhost.
+Open the shown URL in your browser. For PWA install and service worker testing use a secure HTTPS host or localhost.
 
-## Artist JSON cartridge
+---
+
+## Cartridge format
 
 ```json
 {
-  "artist": "Artist",
-  "slug": "artist",
+  "artist": "Artist Name",
+  "slug": "artist-name",
   "updated_at": "2026-12-28",
   "albums": [
     {
-      "album_title": "Album",
+      "album_title": "Album Title",
       "album_id": "OLAK5uy_...",
-      "cover_url": "https://...",
+      "artwork_url": "https://ipod-covers.loyal-9.llc/...",
       "tracks": [
         {
           "track_number": 1,
-          "title": "Track",
+          "title": "Track Title",
           "youtube_id": "VIDEO_ID",
-          "direct_audio": "https://.../track.mp3",
-          "audio_fallbacks": ["https://.../track.flac"],
           "duration_sec": 214
         }
       ]
@@ -38,31 +83,23 @@ Open the shown URL on your phone. For PWA install and service-worker testing, us
 }
 ```
 
-The app tries direct audio sources first, then the visible YouTube embed. Direct audio URLs are cached by the service worker. YouTube embeds cannot be cached or made offline.
+---
 
-The panel loads `manifest.json` from the `autonom-no-y/ipod-json` repository.
-The manifest lists artist slugs and cartridge file paths; selecting an artist
-fetches that one artist JSON cartridge from raw GitHub. Legacy `catalog.json`
-entries are accepted as a fallback.
+## Workflows
 
-## Generate a discography
+| workflow | trigger | purpose |
+|---|---|---|
+| `deploy-pages.yml` | push to `main` | builds and deploys to GitHub Pages |
 
-```powershell
-.\scripts\export-releases.ps1 -ReleasesUrl "https://www.youtube.com/@ArtistHandle/releases" -OutputPath "artist_discography.json"
+---
+
+## Dependencies
+
+```
+vite
+typescript
 ```
 
-Requires `yt-dlp` on PATH. The script derives the artist from channel metadata/handle,
-extracts album playlists from the Releases tab, and writes the cartridge format.
-By default, releases whose track ownership does not match the channel are skipped
-as featured/collaboration releases. Use `-IncludeFeatured` to include every
-Releases-tab entry. Use `-ArtistOverride "Artist Name"` when channel metadata
-cannot produce the desired display name.
-When `-IncludeFeatured` is used, included albums receive `release_kind` and
-`featured_artists` metadata. Featured/collaboration albums use their YouTube
-channel names as the available featured-artist signal. Primary albums receive
-an empty `featured_artists` list because channel ownership alone cannot safely
-identify a featured artist on a primary album.
-
-## PWA caching limitation
-
-Browsers cannot read your home Wi-Fi SSID. Android Chrome can expose a general Wi-Fi/cellular connection type, while iOS Safari cannot reliably expose it. The app therefore provides manual cache/clear controls. Automatic Wi-Fi-only cache triggers require a native app or a platform API that exposes the SSID.
+```
+npm install
+```
