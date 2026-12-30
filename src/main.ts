@@ -97,9 +97,6 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
 <div class="util-panel" id="utilPanel">
   <div class="util-sheet">
     <h2>Utility</h2>
-    <label>Load artist JSON file<input id="fileInput" type="file" accept=".json,application/json" /></label>
-    <label>Or paste JSON<textarea id="jsonInput" rows="6" placeholder='{"artist":"...","albums":[]}'></textarea></label>
-    <div class="util-row"><button class="btn-accent" id="loadJsonBtn">Load JSON</button></div>
     <label style="margin-top:16px">Cache album audio
       <select id="albumSelect"></select>
     </label>
@@ -397,20 +394,6 @@ function populateAlbumSelect() {
   albumSelect.innerHTML = c.albums.map((a, i) => `<option value="${i}">${esc(a.album_title)}</option>`).join("");
 }
 
-function loadCartridge(value: ArtistCartridge) {
-  if (typeof value.artist !== "string" || !Array.isArray(value.albums) || !value.albums.length)
-    throw new Error("Cartridge needs artist and non-empty albums.");
-  const slug = value.slug || slugify(value.artist);
-  const normalized = { ...value, slug };
-  artistCache.set(slug, normalized);
-  if (!entries.find(e => entrySlug(e) === slug)) {
-    entries.push({ artist: normalized.artist, slug, file: "" });
-    entries.sort((a, b) => entryName(a).localeCompare(entryName(b)));
-  }
-  openArtistSlug = slug;
-  renderArtistList();
-}
-
 // ── Event delegation ───────────────────────────────────────────────────────
 artistList.addEventListener("click", async (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLElement>("button");
@@ -483,16 +466,6 @@ document.getElementById("utilBtn")!.addEventListener("click", () => { populateAl
 document.getElementById("utilClose")!.addEventListener("click", () => utilPanel.classList.remove("open"));
 utilPanel.addEventListener("click", (e) => { if (e.target === utilPanel) utilPanel.classList.remove("open"); });
 
-document.getElementById("fileInput")!.addEventListener("change", async (e) => {
-  const file = (e.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  try { loadCartridge(JSON.parse(await file.text()) as ArtistCartridge); setMsg(`Loaded ${file.name}.`); }
-  catch (err) { setMsg(err instanceof Error ? err.message : "Load failed."); }
-});
-document.getElementById("loadJsonBtn")!.addEventListener("click", () => {
-  try { loadCartridge(JSON.parse((document.getElementById("jsonInput") as HTMLTextAreaElement).value) as ArtistCartridge); setMsg("Loaded JSON."); }
-  catch (err) { setMsg(err instanceof Error ? err.message : "Invalid JSON."); }
-});
 document.getElementById("cacheBtn")!.addEventListener("click", async () => {
   if (!nowItem) { setMsg("Nothing playing."); return; }
   const c = artistCache.get(nowItem.cartridgeSlug)!;
