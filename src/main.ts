@@ -62,8 +62,8 @@ function playYT(videoId: string) {
     events: {
       onStateChange(e: YT.OnStateChangeEvent) {
         if (e.data === window.YT.PlayerState.ENDED) advanceQueue();
-        if (e.data === window.YT.PlayerState.PLAYING) { isPlaying = true; btnPlay.textContent = "⏸"; }
-        if (e.data === window.YT.PlayerState.PAUSED) { isPlaying = false; btnPlay.textContent = "▶"; }
+        if (e.data === window.YT.PlayerState.PLAYING) syncPlayState(true);
+        if (e.data === window.YT.PlayerState.PAUSED) syncPlayState(false);
       }
     }
   });
@@ -74,8 +74,7 @@ function closeYT() {
   ytPlayer = null;
   ytContainer.className = "";
   ytContainer.innerHTML = "";
-  isPlaying = false;
-  btnPlay.textContent = "▶";
+  syncPlayState(false);
 }
 loadYTApi();
 
@@ -318,7 +317,7 @@ function formatDur(sec: number): string {
 
 // ── Now-playing bar ────────────────────────────────────────────────────────
 function updateNowBar() {
-  if (!nowItem) { nowTitle.textContent = "Not playing"; nowSub.textContent = "—"; return; }
+  if (!nowItem) { nowTitle.textContent = "Not playing"; nowSub.textContent = "—"; nowArt.innerHTML = "♬"; return; }
   const c = artistCache.get(nowItem.cartridgeSlug)!;
   const album = c.albums[nowItem.albumIndex];
   const track = album.tracks[nowItem.trackIndex];
@@ -326,17 +325,13 @@ function updateNowBar() {
   nowSub.textContent = `${track.artist ?? album.artist ?? c.artist} · ${album.album_title}`;
   btnPlay.textContent = isPlaying ? "⏸" : "▶";
 
-  // mediaSession for iOS lock screen / headphone controls
+  // mediaSession metadata (handlers registered once at boot)
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
       artist: track.artist ?? album.artist ?? c.artist,
       album: album.album_title,
     });
-    navigator.mediaSession.setActionHandler("play", () => document.getElementById("btnPlay")!.click());
-    navigator.mediaSession.setActionHandler("pause", () => document.getElementById("btnPlay")!.click());
-    navigator.mediaSession.setActionHandler("previoustrack", () => document.getElementById("btnPrev")!.click());
-    navigator.mediaSession.setActionHandler("nexttrack", () => document.getElementById("btnNext")!.click());
   }
 
   // artwork
@@ -344,7 +339,10 @@ function updateNowBar() {
   const artUrl = track.artwork_url ?? album.cover_url ?? album.artwork_url ?? "";
   const captured = nowItem;
   resolveArt(track.artist ?? c.artist, album.album_title, artUrl).then(url => {
-    if (nowItem === captured) patchArtEl(nowArt, url);
+    if (nowItem !== captured) return;
+    patchArtEl(nowArt, url);
+    if ("mediaSession" in navigator && navigator.mediaSession.metadata && url)
+      navigator.mediaSession.metadata.artwork = [{ src: url }];
   });
 }
 
@@ -359,9 +357,11 @@ async function playItem(item: QueueItem): Promise<void> {
   const track = c.albums[item.albumIndex].tracks[item.trackIndex];
 
   if (currentAudio) { currentAudio.pause(); currentAudio.onended = null; currentAudio = null; }
-  // Don't destroy ytPlayer here — reusing it with loadVideoById is what enables iOS auto-advance
 
   const sources = directSources(track);
+
+  // Stop YT if switching to direct audio; keep player alive for loadVideoById reuse on YT tracks
+  if (ytPlayer && sources.length) { ytPlayer.stopVideo(); ytContainer.className = ""; }
 
   // If no direct sources, go straight to YouTube synchronously (preserves iOS gesture context)
   if (!sources.length) {
@@ -404,29 +404,30 @@ function advanceQueue() {
   }
 }
 
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function buildArtistQueue(slug: string, shuffle = false): QueueItem[] {
   const c = artistCache.get(slug)!;
   const items: QueueItem[] = c.albums.flatMap((album, ai) =>
     album.tracks.map((_, ti) => ({ cartridgeSlug: slug, albumIndex: ai, trackIndex: ti }))
   );
-  if (shuffle) for (let i = items.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  return items;
+  return shuffle ? shuffleInPlace(items) : items;
 }
 
 function buildAlbumQueue(slug: string, ai: number, shuffle = false): QueueItem[] {
   const c = artistCache.get(slug)!;
   const items: QueueItem[] = c.albums[ai].tracks.map((_, ti) => ({ cartridgeSlug: slug, albumIndex: ai, trackIndex: ti }));
-  if (shuffle) for (let i = items.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  return items;
+  return shuffle ? shuffleInPlace(items) : items;
 }
 
 function startQueue(items: QueueItem[]) {
+  if (!items.length) return;
   queue = items;
   queueIndex = 0;
   void playItem(queue[0]);
@@ -519,25 +520,36 @@ alphaBar.addEventListener("click", (e) => {
   document.getElementById(`letter-${btn.dataset.letter}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
-document.getElementById("btnPlay")!.addEventListener("click", () => {
+function syncPlayState(playing: boolean) {
+  isPlaying = playing;
+  btnPlay.textContent = playing ? "⏸" : "▶";
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+  patchPlayingRows();
+}
+function togglePlayPause() {
   if (!nowItem) return;
   if (currentAudio) {
-    if (currentAudio.paused) { void currentAudio.play(); isPlaying = true; }
-    else { currentAudio.pause(); isPlaying = false; }
-    btnPlay.textContent = isPlaying ? "⏸" : "▶";
+    if (currentAudio.paused) {
+      currentAudio.play().then(() => syncPlayState(true)).catch(() => syncPlayState(false));
+      return;
+    } else {
+      currentAudio.pause();
+      syncPlayState(false);
+      return;
+    }
   } else if (ytPlayer) {
     const state = ytPlayer.getPlayerState();
-    if (state === window.YT.PlayerState.PLAYING) { ytPlayer.pauseVideo(); isPlaying = false; }
-    else { ytPlayer.playVideo(); isPlaying = true; }
-    btnPlay.textContent = isPlaying ? "⏸" : "▶";
+    if (state === window.YT.PlayerState.PLAYING) ytPlayer.pauseVideo();
+    else ytPlayer.playVideo();
+    // YT onStateChange handles syncPlayState
+    return;
   }
-});
-document.getElementById("btnPrev")!.addEventListener("click", () => {
-  if (queueIndex > 0) { queueIndex--; void playItem(queue[queueIndex]); }
-});
-document.getElementById("btnNext")!.addEventListener("click", () => {
-  if (queueIndex < queue.length - 1) { queueIndex++; void playItem(queue[queueIndex]); }
-});
+}
+function prevTrack() { if (queueIndex > 0) { queueIndex--; void playItem(queue[queueIndex]); } }
+function nextTrack() { if (queueIndex < queue.length - 1) { queueIndex++; void playItem(queue[queueIndex]); } }
+document.getElementById("btnPlay")!.addEventListener("click", togglePlayPause);
+document.getElementById("btnPrev")!.addEventListener("click", prevTrack);
+document.getElementById("btnNext")!.addEventListener("click", nextTrack);
 
 // Utility panel
 document.getElementById("utilBtn")!.addEventListener("click", () => { populateAlbumSelect(); utilPanel.classList.add("open"); });
@@ -567,6 +579,14 @@ renderAlphaBar();
 renderArtistList();
 updateNowBar();
 
+// Register mediaSession handlers once
+if ("mediaSession" in navigator) {
+  navigator.mediaSession.setActionHandler("play", togglePlayPause);
+  navigator.mediaSession.setActionHandler("pause", togglePlayPause);
+  navigator.mediaSession.setActionHandler("previoustrack", prevTrack);
+  navigator.mediaSession.setActionHandler("nexttrack", nextTrack);
+}
+
 async function loadCatalog() {
   try {
     const catalog = await fetchJson<Catalog>(CATALOG_URL);
@@ -574,10 +594,9 @@ async function loadCatalog() {
     if (!Array.isArray(found)) throw new Error("Manifest needs an artists array.");
     entries = found;
     entries.sort((a, b) => entryName(a).localeCompare(entryName(b)));
-    renderAlphaBar();
-    renderArtistList();
   } catch (err) {
     setMsg(err instanceof Error ? err.message : "Could not load catalog.");
+  } finally {
     renderAlphaBar();
     renderArtistList();
   }
