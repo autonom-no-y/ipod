@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "devDependencies": {
+    "@types/youtube": "^0.3.0",
     "typescript": "latest",
     "vite": "latest"
   }

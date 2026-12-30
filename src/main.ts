@@ -28,6 +28,58 @@ let isPlaying = false;
 let currentAudio: HTMLAudioElement | null = null;
 let nowItem: QueueItem | null = null;
 
+// ── YouTube IFrame API ─────────────────────────────────────────────────────
+declare global { interface Window { YT: typeof YT; onYouTubeIframeAPIReady: () => void; } }
+let ytPlayer: YT.Player | null = null;
+let ytReady = false;
+let ytPendingVideoId: string | null = null;
+
+function loadYTApi() {
+  if (document.getElementById("yt-api-script")) return;
+  const s = document.createElement("script");
+  s.id = "yt-api-script";
+  s.src = "https://www.youtube.com/iframe_api";
+  document.head.appendChild(s);
+}
+window.onYouTubeIframeAPIReady = () => {
+  ytReady = true;
+  if (ytPendingVideoId) { playYT(ytPendingVideoId); ytPendingVideoId = null; }
+};
+function playYT(videoId: string) {
+  if (!ytReady) { ytPendingVideoId = videoId; loadYTApi(); return; }
+  ytContainer.className = "visible";
+  if (ytPlayer) {
+    ytPlayer.loadVideoById(videoId);
+    return;
+  }
+  // First time — create the player inside ytContainer
+  ytContainer.innerHTML = `<div id="ytPlayerEl"></div><button id="ytClose">✕</button>`;
+  document.getElementById("ytClose")!.addEventListener("click", closeYT);
+  ytPlayer = new window.YT.Player("ytPlayerEl", {
+    width: "100%", height: "100%",
+    videoId,
+    host: "https://www.youtube-nocookie.com",
+    playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+    events: {
+      onStateChange(e: YT.OnStateChangeEvent) {
+        if (e.data === window.YT.PlayerState.ENDED) advanceQueue();
+        if (e.data === window.YT.PlayerState.PLAYING) { isPlaying = true; btnPlay.textContent = "⏸"; }
+        if (e.data === window.YT.PlayerState.PAUSED) { isPlaying = false; btnPlay.textContent = "▶"; }
+      }
+    }
+  });
+}
+function closeYT() {
+  ytPlayer?.stopVideo();
+  ytPlayer?.destroy();
+  ytPlayer = null;
+  ytContainer.className = "";
+  ytContainer.innerHTML = "";
+  isPlaying = false;
+  btnPlay.textContent = "▶";
+}
+loadYTApi();
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 function entryName(e: CatalogEntry) { return e.artist ?? e.title ?? e.slug ?? "Unknown"; }
 function entrySlug(e: CatalogEntry) { return e.slug ?? slugify(entryName(e)); }
@@ -304,13 +356,7 @@ async function playItem(item: QueueItem): Promise<void> {
 
   // YouTube fallback
   if (track.youtube_id) {
-    ytContainer.className = "visible";
-    ytContainer.innerHTML = `
-      <button id="ytClose" style="position:absolute;top:4px;right:4px;background:rgba(0,0,0,.7);color:#fff;border-radius:50%;width:22px;height:22px;font-size:12px;display:grid;place-items:center;z-index:1">✕</button>
-      <iframe src="https://www.youtube-nocookie.com/embed/${track.youtube_id}?autoplay=1&playsinline=1&rel=0"
-        allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
-        style="width:100%;height:100%;border:0;border-radius:10px"></iframe>`;
-    document.getElementById("ytClose")?.addEventListener("click", () => { ytContainer.className = ""; ytContainer.innerHTML = ""; });
+    playYT(track.youtube_id);
     setMsg("Playing via YouTube.");
   } else {
     setMsg("No playable source.");
@@ -451,6 +497,11 @@ document.getElementById("btnPlay")!.addEventListener("click", () => {
   if (currentAudio) {
     if (currentAudio.paused) { void currentAudio.play(); isPlaying = true; }
     else { currentAudio.pause(); isPlaying = false; }
+    btnPlay.textContent = isPlaying ? "⏸" : "▶";
+  } else if (ytPlayer) {
+    const state = ytPlayer.getPlayerState();
+    if (state === window.YT.PlayerState.PLAYING) { ytPlayer.pauseVideo(); isPlaying = false; }
+    else { ytPlayer.playVideo(); isPlaying = true; }
     btnPlay.textContent = isPlaying ? "⏸" : "▶";
   }
 });

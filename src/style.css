@@ -156,11 +156,22 @@ button { cursor: pointer; font: inherit; border: 0; background: none; color: inh
 .now-progress { height: 3px; background: #2a2a2a; }
 .now-progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width .5s linear; }
 
-/* ── YouTube embed (hidden, functional) ── */
-#yt-container { display: none; position: fixed; bottom: calc(var(--bar-h) + 8px); right: 12px; width: 240px; height: 135px; border-radius: 10px; overflow: hidden; z-index: 15; box-shadow: 0 8px 32px #000; }
-#yt-container.visible { display: block; }
-#yt-container iframe { width: 100%; height: 100%; border: 0; }
-#yt-close { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.7); color: #fff; border-radius: 50%; width: 22px; height: 22px; font-size: 12px; display: grid; place-items: center; z-index: 1; }
+/* ── YouTube embed — slides up above now-bar ── */
+#ytContainer {
+  display: none; position: fixed; left: 0; right: 0; z-index: 19;
+  bottom: var(--bar-h); background: #000;
+  aspect-ratio: 16/9;
+}
+#ytContainer.visible { display: block; }
+#ytContainer iframe { width: 100%; height: 100%; border: 0; display: block; }
+#ytClose {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  background: rgba(0,0,0,.75); color: #fff; border-radius: 50%;
+  width: 28px; height: 28px; font-size: 14px; display: grid; place-items: center;
+}
+@supports (bottom: env(safe-area-inset-bottom)) {
+  #ytContainer { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
+}
 
 /* ── Utility panel ── */
 .util-panel {
