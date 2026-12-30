@@ -15,6 +15,7 @@ interface QueueItem { cartridgeSlug: string; albumIndex: number; trackIndex: num
 // ── State ──────────────────────────────────────────────────────────────────
 let entries: CatalogEntry[] = [{ artist: "Demo Artist", slug: "demo-artist", file: "" }];
 const artistCache = new Map<string, ArtistCartridge>([["demo-artist", demoCartridge]]);
+const artworkCache = new Map<string, string>(); // "artistName:albumTitle" → url
 let openArtistSlug = "";
 const openAlbums = new Set<string>(); // "slug:albumIndex"
 
@@ -38,6 +39,20 @@ async function fetchJson<T>(url: string): Promise<T> {
 function repoUrl(file: string) {
   if (!file || file.startsWith("/") || file.includes("\\") || file.split("/").includes("..")) throw new Error("Invalid cartridge path.");
   return `${RAW_BASE}${file}`;
+}
+function artKey(artist: string, album: string) { return `${artist}::${album}`; }
+async function resolveArt(artist: string, albumTitle: string, jsonUrl: string): Promise<string> {
+  if (jsonUrl) return jsonUrl;
+  const key = artKey(artist, albumTitle);
+  if (artworkCache.has(key)) return artworkCache.get(key)!;
+  const found = await lookupArtwork(artist, albumTitle).catch(() => null);
+  const url = found ?? "";
+  artworkCache.set(key, url);
+  return url;
+}
+function patchArtEl(el: HTMLElement | null, url: string) {
+  if (!el || !url) return;
+  el.innerHTML = `<img src="${esc(url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
 }
 function directSources(t: Track): string[] {
   return [t.direct_audio, ...(t.audio_fallbacks ?? [])].filter((v): v is string => Boolean(v));
@@ -133,8 +148,15 @@ function renderArtistItem(entry: CatalogEntry): string {
   const loaded = artistCache.get(slug);
   const open = openArtistSlug === slug && Boolean(loaded);
   const albumCount = loaded ? `${loaded.albums.length} album${loaded.albums.length !== 1 ? "s" : ""}` : "";
-  const firstArt = loaded?.albums[0]?.cover_url ?? loaded?.albums[0]?.artwork_url ?? "";
-  const avatarInner = firstArt ? `<img src="${esc(firstArt)}" alt="" loading="lazy">` : "♪";
+  const firstAlbum = loaded?.albums[0];
+  const firstArt = firstAlbum?.cover_url ?? firstAlbum?.artwork_url ?? "";
+  const avatarInner = firstArt ? `<img src="${esc(firstArt)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:50%">` : "♪";
+  if (!firstArt && firstAlbum && loaded) {
+    const artistName = loaded.artist;
+    resolveArt(artistName, firstAlbum.album_title, "").then(url => {
+      patchArtEl(document.querySelector(`#artist-${slug} .artist-avatar`), url);
+    });
+  }
 
   const panel = open ? `
     <div class="artist-panel">
@@ -163,7 +185,14 @@ function renderAlbumItem(slug: string, album: Album, ai: number): string {
   const key = albumKey(slug, ai);
   const open = openAlbums.has(key);
   const artUrl = album.cover_url ?? album.artwork_url ?? "";
-  const artInner = artUrl ? `<img src="${esc(artUrl)}" alt="" loading="lazy">` : "♫";
+  const artInner = artUrl ? `<img src="${esc(artUrl)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:8px">` : "♫";
+  if (!artUrl) {
+    const c = artistCache.get(slug);
+    const artistName = c?.artist ?? slug;
+    resolveArt(artistName, album.album_title, "").then(url => {
+      patchArtEl(document.querySelector(`#album-${CSS.escape(key)} .album-art`), url);
+    });
+  }
   const trackCount = `${album.tracks.length} track${album.tracks.length !== 1 ? "s" : ""}`;
 
   const panel = open ? `
@@ -222,15 +251,10 @@ function updateNowBar() {
   // artwork
   nowArt.innerHTML = "♬";
   const artUrl = track.artwork_url ?? album.cover_url ?? album.artwork_url ?? "";
-  if (artUrl) {
-    nowArt.innerHTML = `<img src="${esc(artUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
-  } else {
-    lookupArtwork(track.artist ?? c.artist, album.album_title).then(found => {
-      if (found && nowItem?.trackIndex === nowItem?.trackIndex) {
-        nowArt.innerHTML = `<img src="${esc(found)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
-      }
-    }).catch(() => undefined);
-  }
+  const captured = nowItem;
+  resolveArt(track.artist ?? c.artist, album.album_title, artUrl).then(url => {
+    if (nowItem === captured) patchArtEl(nowArt, url);
+  });
 }
 
 // ── Playback ───────────────────────────────────────────────────────────────
