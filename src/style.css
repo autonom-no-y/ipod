@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-button { cursor: pointer; font: inherit; border: 0; background: none; color: inherit; }
+button { cursor: pointer; font: inherit; border: 0; background: none; color: inherit; touch-action: manipulation; }
 
 /* ── Layout ── */
 #app { display: flex; flex-direction: column; height: 100dvh; }
@@ -44,6 +44,8 @@ button { cursor: pointer; font: inherit; border: 0; background: none; color: inh
 /* ── Artist list ── */
 .artist-list { padding: 0 0 8px; }
 .letter-group { scroll-margin-top: 120px; }
+.artist-item { scroll-margin-top: 120px; }
+.album-item { scroll-margin-top: 120px; }
 .letter-heading { font-size: 13px; font-weight: 700; color: var(--text3); padding: 14px 16px 4px; letter-spacing: .08em; text-transform: uppercase; }
 
 /* ── Artist row ── */

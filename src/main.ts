@@ -47,8 +47,11 @@ window.onYouTubeIframeAPIReady = () => {
 function playYT(videoId: string) {
   if (!ytReady) { ytPendingVideoId = videoId; loadYTApi(); return; }
   ytContainer.className = "visible";
-  ytPlayer?.destroy();
-  ytPlayer = null;
+  if (ytPlayer) {
+    // Reuse existing player — iOS allows loadVideoById on an already-unlocked player
+    ytPlayer.loadVideoById(videoId);
+    return;
+  }
   ytContainer.innerHTML = `<div id="ytPlayerEl"></div><button id="ytClose">✕</button>`;
   document.getElementById("ytClose")!.addEventListener("click", closeYT);
   ytPlayer = new window.YT.Player("ytPlayerEl", {
@@ -169,7 +172,19 @@ const ytContainer = document.getElementById("ytContainer")!;
 const utilPanel = document.getElementById("utilPanel")!;
 const albumSelect = document.getElementById("albumSelect") as HTMLSelectElement;
 
-// ── Render ─────────────────────────────────────────────────────────────────
+// ── Targeted DOM patches (avoid full re-render) ──────────────────────────
+function patchPlayingRows() {
+  document.querySelectorAll<HTMLElement>(".track-row").forEach(row => {
+    const [slug, ai, ti] = (row.dataset.playTrack ?? "").split(":");
+    const playing = nowItem?.cartridgeSlug === slug &&
+      nowItem.albumIndex === Number(ai) && nowItem.trackIndex === Number(ti) && isPlaying;
+    row.classList.toggle("playing", playing);
+    const num = row.querySelector(".track-num");
+    const btn = row.querySelector(".track-play-btn");
+    if (num) num.textContent = playing ? "▶" : (row.dataset.trackNum ?? "");
+    if (btn) btn.textContent = playing ? "▶" : "▷";
+  });
+}
 function renderAlphaBar() {
   const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
   alphaBar.innerHTML = letters.map(l => `<button data-letter="${l}">${l}</button>`).join("");
@@ -286,7 +301,7 @@ function renderTrackRow(slug: string, ai: number, ti: number, track: Track): str
   const num = track.track_number ?? ti + 1;
   const dur = track.duration_sec ? formatDur(track.duration_sec) : "";
   return `
-    <button class="track-row${playing ? " playing" : ""}" data-play-track="${slug}:${ai}:${ti}">
+    <button class="track-row${playing ? " playing" : ""}" data-play-track="${slug}:${ai}:${ti}" data-track-num="${num}">
       <span class="track-num">${playing ? "▶" : num}</span>
       <span class="track-info">
         <strong>${esc(track.title)}</strong>
@@ -311,6 +326,19 @@ function updateNowBar() {
   nowSub.textContent = `${track.artist ?? album.artist ?? c.artist} · ${album.album_title}`;
   btnPlay.textContent = isPlaying ? "⏸" : "▶";
 
+  // mediaSession for iOS lock screen / headphone controls
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist ?? album.artist ?? c.artist,
+      album: album.album_title,
+    });
+    navigator.mediaSession.setActionHandler("play", () => document.getElementById("btnPlay")!.click());
+    navigator.mediaSession.setActionHandler("pause", () => document.getElementById("btnPlay")!.click());
+    navigator.mediaSession.setActionHandler("previoustrack", () => document.getElementById("btnPrev")!.click());
+    navigator.mediaSession.setActionHandler("nexttrack", () => document.getElementById("btnNext")!.click());
+  }
+
   // artwork
   nowArt.innerHTML = "♬";
   const artUrl = track.artwork_url ?? album.cover_url ?? album.artwork_url ?? "";
@@ -325,18 +353,25 @@ async function playItem(item: QueueItem): Promise<void> {
   nowItem = item;
   isPlaying = true;
   updateNowBar();
-  renderArtistList(); // refresh playing highlight
+  patchPlayingRows();
 
   const c = artistCache.get(item.cartridgeSlug)!;
   const track = c.albums[item.albumIndex].tracks[item.trackIndex];
 
   if (currentAudio) { currentAudio.pause(); currentAudio.onended = null; currentAudio = null; }
-  if (ytPlayer) { ytPlayer.destroy(); ytPlayer = null; }
-  ytContainer.className = "";
-  ytContainer.innerHTML = "";
+  // Don't destroy ytPlayer here — reusing it with loadVideoById is what enables iOS auto-advance
 
-  // try direct audio
-  for (const src of directSources(track)) {
+  const sources = directSources(track);
+
+  // If no direct sources, go straight to YouTube synchronously (preserves iOS gesture context)
+  if (!sources.length) {
+    if (track.youtube_id) { playYT(track.youtube_id); setMsg("Playing via YouTube."); }
+    else { setMsg("No playable source."); isPlaying = false; updateNowBar(); }
+    return;
+  }
+
+  // Try direct audio (async is fine here — no YT needed)
+  for (const src of sources) {
     const cached = await isCached(src);
     const audio = new Audio(src);
     audio.onended = () => advanceQueue();
@@ -351,15 +386,10 @@ async function playItem(item: QueueItem): Promise<void> {
     } catch { continue; }
   }
 
-  // YouTube fallback
-  if (track.youtube_id) {
-    playYT(track.youtube_id);
-    setMsg("Playing via YouTube.");
-  } else {
-    setMsg("No playable source.");
-    isPlaying = false;
-    updateNowBar();
-  }
+  // Direct audio failed — but gesture context is now gone on iOS, so we can't autoplay YT here.
+  // Best we can do is show the player and let the user tap play.
+  if (track.youtube_id) { playYT(track.youtube_id); setMsg("Playing via YouTube."); }
+  else { setMsg("No playable source."); isPlaying = false; updateNowBar(); }
 }
 
 function advanceQueue() {
@@ -370,7 +400,7 @@ function advanceQueue() {
     isPlaying = false;
     progressFill.style.width = "0%";
     updateNowBar();
-    renderArtistList();
+    patchPlayingRows();
   }
 }
 
@@ -426,7 +456,7 @@ async function toggleArtist(slug: string): Promise<void> {
     }
   }
   renderArtistList();
-  requestAnimationFrame(() => document.getElementById(`artist-${slug}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  requestAnimationFrame(() => document.getElementById(`artist-${slug}`)?.scrollIntoView({ behavior: "instant" as ScrollBehavior, block: "nearest" }));
 }
 
 // ── Utility panel helpers ──────────────────────────────────────────────────
@@ -450,7 +480,7 @@ artistList.addEventListener("click", async (e) => {
     const key = btn.dataset.album;
     openAlbums.has(key) ? openAlbums.delete(key) : openAlbums.add(key);
     renderArtistList();
-    requestAnimationFrame(() => document.getElementById(`album-${key}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    requestAnimationFrame(() => document.getElementById(`album-${key}`)?.scrollIntoView({ behavior: "instant" as ScrollBehavior, block: "nearest" }));
     return;
   }
 
@@ -555,8 +585,14 @@ async function loadCatalog() {
 async function loadAvatars() {
   try {
     const map = await fetchJson<Record<string, string>>(AVATARS_URL);
-    for (const [slug, url] of Object.entries(map)) avatarMap.set(slug, url);
-    renderArtistList();
+    for (const [slug, url] of Object.entries(map)) {
+      avatarMap.set(slug, url);
+      // Patch in-place if artist row is already rendered
+      const avatar = document.querySelector<HTMLElement>(`#artist-${CSS.escape(slug)} .artist-avatar`);
+      if (avatar && !avatar.querySelector("img")) {
+        avatar.innerHTML = `<img src="${esc(url)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+      }
+    }
   } catch { /* non-fatal */ }
 }
 
