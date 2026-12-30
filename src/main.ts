@@ -4,8 +4,7 @@ import { lookupArtwork } from "./artwork";
 import { cacheCurrentAlbum, clearAudioCache, isCached } from "./cache";
 import type { Album, ArtistCartridge, Track } from "./types";
 
-const MANIFEST_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/manifest.json";
-const LEGACY_CATALOG_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
+const CATALOG_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
 const AVATARS_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/artist-avatars.json";
 const RAW_BASE = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/";
 
@@ -48,11 +47,12 @@ window.onYouTubeIframeAPIReady = () => {
 function playYT(videoId: string) {
   if (!ytReady) { ytPendingVideoId = videoId; loadYTApi(); return; }
   ytContainer.className = "visible";
-  if (ytPlayer) {
+  if (ytPlayer && ytContainer.querySelector("#ytPlayerEl")) {
     ytPlayer.loadVideoById(videoId);
     return;
   }
-  // First time — create the player inside ytContainer
+  ytPlayer?.destroy();
+  ytPlayer = null;
   ytContainer.innerHTML = `<div id="ytPlayerEl"></div><button id="ytClose">✕</button>`;
   document.getElementById("ytClose")!.addEventListener("click", closeYT);
   ytPlayer = new window.YT.Player("ytPlayerEl", {
@@ -335,6 +335,7 @@ async function playItem(item: QueueItem): Promise<void> {
   const track = c.albums[item.albumIndex].tracks[item.trackIndex];
 
   if (currentAudio) { currentAudio.pause(); currentAudio.onended = null; currentAudio = null; }
+  if (ytPlayer) { ytPlayer.destroy(); ytPlayer = null; }
   ytContainer.className = "";
   ytContainer.innerHTML = "";
 
@@ -542,9 +543,7 @@ updateNowBar();
 
 async function loadCatalog() {
   try {
-    let catalog: Catalog;
-    try { catalog = await fetchJson<Catalog>(MANIFEST_URL); }
-    catch { catalog = await fetchJson<Catalog>(LEGACY_CATALOG_URL); }
+    const catalog = await fetchJson<Catalog>(CATALOG_URL);
     const found = catalog.artists ?? catalog.cartridges;
     if (!Array.isArray(found)) throw new Error("Manifest needs an artists array.");
     entries = found;
