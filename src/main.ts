@@ -47,10 +47,6 @@ window.onYouTubeIframeAPIReady = () => {
 function playYT(videoId: string) {
   if (!ytReady) { ytPendingVideoId = videoId; loadYTApi(); return; }
   ytContainer.className = "visible";
-  if (ytPlayer && ytContainer.querySelector("#ytPlayerEl")) {
-    ytPlayer.loadVideoById(videoId);
-    return;
-  }
   ytPlayer?.destroy();
   ytPlayer = null;
   ytContainer.innerHTML = `<div id="ytPlayerEl"></div><button id="ytClose">✕</button>`;
