@@ -6,6 +6,7 @@ import type { Album, ArtistCartridge, Track } from "./types";
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/manifest.json";
 const LEGACY_CATALOG_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
+const AVATARS_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/artist-avatars.json";
 const RAW_BASE = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/";
 
 interface CatalogEntry { title?: string; artist?: string; slug?: string; file: string; }
@@ -16,6 +17,8 @@ interface QueueItem { cartridgeSlug: string; albumIndex: number; trackIndex: num
 let entries: CatalogEntry[] = [{ artist: "Demo Artist", slug: "demo-artist", file: "" }];
 const artistCache = new Map<string, ArtistCartridge>([["demo-artist", demoCartridge]]);
 const artworkCache = new Map<string, string>(); // "artistName:albumTitle" → url
+const avatarMap = new Map<string, string>(); // output_name → artwork_url
+let avatarObserver: IntersectionObserver | null = null;
 let openArtistSlug = "";
 const openAlbums = new Set<string>(); // "slug:albumIndex"
 
@@ -127,6 +130,24 @@ function renderAlphaBar() {
   alphaBar.innerHTML = letters.map(l => `<button data-letter="${l}">${l}</button>`).join("");
 }
 
+function setupAvatarObserver() {
+  if (avatarObserver) avatarObserver.disconnect();
+  avatarObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const img = entry.target as HTMLImageElement;
+      if (img.dataset.src) {
+        img.src = img.dataset.src;
+        delete img.dataset.src;
+      }
+      avatarObserver!.unobserve(img);
+    }
+  }, { rootMargin: "200px" });
+  document.querySelectorAll<HTMLImageElement>(".artist-avatar img[data-src]").forEach(img => {
+    avatarObserver!.observe(img);
+  });
+}
+
 function renderArtistList() {
   const sorted = [...entries].sort((a, b) => entryName(a).localeCompare(entryName(b)));
   const groups = new Map<string, CatalogEntry[]>();
@@ -140,6 +161,7 @@ function renderArtistList() {
       <div class="letter-heading">${letter}</div>
       ${group.map(renderArtistItem).join("")}
     </div>`).join("");
+  setupAvatarObserver();
 }
 
 function renderArtistItem(entry: CatalogEntry): string {
@@ -149,14 +171,10 @@ function renderArtistItem(entry: CatalogEntry): string {
   const open = openArtistSlug === slug && Boolean(loaded);
   const albumCount = loaded ? `${loaded.albums.length} album${loaded.albums.length !== 1 ? "s" : ""}` : "";
   const firstAlbum = loaded?.albums[0];
-  const firstArt = firstAlbum?.cover_url ?? firstAlbum?.artwork_url ?? "";
-  const avatarInner = firstArt ? `<img src="${esc(firstArt)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:50%">` : "♪";
-  if (!firstArt && firstAlbum && loaded) {
-    const artistName = loaded.artist;
-    resolveArt(artistName, firstAlbum.album_title, "").then(url => {
-      patchArtEl(document.querySelector(`#artist-${slug} .artist-avatar`), url);
-    });
-  }
+  const firstArt = firstAlbum?.cover_url ?? firstAlbum?.artwork_url ?? avatarMap.get(slug) ?? "";
+  const avatarInner = firstArt
+    ? `<img data-src="${esc(firstArt)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`
+    : "♪";
 
   const panel = open ? `
     <div class="artist-panel">
@@ -515,4 +533,13 @@ async function loadCatalog() {
     renderArtistList();
   }
 }
+async function loadAvatars() {
+  try {
+    const map = await fetchJson<Record<string, string>>(AVATARS_URL);
+    for (const [slug, url] of Object.entries(map)) avatarMap.set(slug, url);
+    renderArtistList();
+  } catch { /* non-fatal */ }
+}
+
 void loadCatalog();
+void loadAvatars();
