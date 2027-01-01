@@ -5,7 +5,7 @@ import { cacheCurrentAlbum, clearAudioCache, isCached } from "./cache";
 import type { Album, ArtistCartridge, Track } from "./types";
 
 const CATALOG_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json";
-const AVATARS_URL = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/artist-avatars.json";
+const ARTISTS_URL = "https://autonom-no-y.github.io/ipod-json/artists.json";
 const RAW_BASE = "https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/";
 
 interface CatalogEntry { title?: string; artist?: string; slug?: string; file: string; }
@@ -604,10 +604,12 @@ async function loadCatalog() {
 }
 async function loadAvatars() {
   try {
-    const map = await fetchJson<Record<string, string>>(AVATARS_URL);
-    for (const [slug, url] of Object.entries(map)) {
+    const artists = await fetchJson<Array<{ slug?: string; cover_art_url?: string }>>(ARTISTS_URL);
+    for (const row of artists) {
+      const slug = row.slug;
+      const url = row.cover_art_url;
+      if (!slug || !url || !url.startsWith("https://ipod-covers.loyal-9.llc")) continue;
       avatarMap.set(slug, url);
-      // Patch in-place if artist row is already rendered
       const avatar = document.querySelector<HTMLElement>(`#artist-${CSS.escape(slug)} .artist-avatar`);
       if (avatar && !avatar.querySelector("img")) {
         avatar.innerHTML = `<img src="${esc(url)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;

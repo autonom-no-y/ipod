@@ -4,27 +4,35 @@ A web-based iPod interface PWA. Reads cartridge JSON files from `ipod-json` to p
 
 ---
 
-## The Three Repos
+## The Four Repos
+
+### [ipod-artist](https://github.com/autonom-no-y/ipod-artist)
+Discovers artists, enriches with MusicBrainz data, stores `artists.csv` with `cover_art_url` values (R2 portrait URLs after ipod-covers runs).
+
+### [ipod-covers](https://github.com/autonom-no-y/ipod-covers)
+The artwork pipeline. Downloads artist portraits and album art, uploads to Cloudflare R2, writes R2 URLs back to `artists.csv`, triggers ipod-json rebuild.
+
+### [ipod-json](https://github.com/autonom-no-y/ipod-json)
+The cartridge builder. Scripts pull YouTube Music playlist data and generate the JSON cartridge files consumed by this app. Maintains `catalog.json`, `artists.json`, `topic-artists.json`, and `albums.csv`.
 
 ### [ipod](https://github.com/autonom-no-y/ipod) ← you are here
 The front-end. A phone-first PWA that loads artist cartridges on demand, plays audio via YouTube embed, and displays cover art served from Cloudflare R2.
-
-### [ipod-json](https://github.com/autonom-no-y/ipod-json)
-The cartridge builder. Scripts pull YouTube Music playlist data and generate the JSON cartridge files consumed by this app. Maintains `catalog.json`, `albums.csv`, and `artist-avatars.json`.
-
-### [ipod-covers](https://github.com/autonom-no-y/ipod-covers)
-The artwork pipeline. Fetches cover art from YouTube Music, uploads it to Cloudflare R2, and patches the CDN URLs back into the cartridges via GitHub Actions.
 
 ---
 
 ## How It Works
 
 ```
-catalog.json + artist-avatars.json
+ipod-artist  →  ipod-covers  →  ipod-json  →  ipod
+                                              (this app)
+```
+
+```
+catalog.json + artists.json
         │
         │  fetched on boot
         ▼
-Artist list renders with lazy-loaded avatars
+Artist list renders with lazy-loaded portraits (cover_art_url from artists.json)
         │
         │  user taps artist
         ▼
@@ -41,7 +49,7 @@ YouTube nocookie embed plays track
 
 ```text
 https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/catalog.json
-https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/artist-avatars.json
+https://autonom-no-y.github.io/ipod-json/artists.json
 https://raw.githubusercontent.com/autonom-no-y/ipod-json/main/cartridges/<output_name>.json
 ```
 
